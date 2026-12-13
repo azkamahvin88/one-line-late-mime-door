@@ -5,6 +5,7 @@ Deterministic program/v1 entry: writes exactly one line to
 entry.txt when /output is not available (plain local runs).
 """
 
+import os
 from pathlib import Path
 
 LINE = (
@@ -13,23 +14,38 @@ LINE = (
 )
 
 
+def _write_atomically(target: Path, payload: bytes) -> None:
+    """Write payload with no trailing newline, via temp file + rename.
+
+    A crash mid-write can never leave a truncated entry.txt behind:
+    the grader either sees the old file or the complete new one.
+    """
+    tmp = target.with_name(target.name + ".tmp")
+    tmp.write_bytes(payload)
+    os.replace(tmp, target)
+
+
 def write_entry() -> Path:
     """Write the single line, preferring the grader's /output path."""
+    payload = LINE.encode("utf-8")  # exactly the line, no trailing "\n"
     graded = Path("/output/entry.txt")
     try:
         graded.parent.mkdir(parents=True, exist_ok=True)
-        graded.write_text(LINE, encoding="utf-8")
+        _write_atomically(graded, payload)
         return graded
     except OSError:
         local = Path("entry.txt")
-        local.write_text(LINE, encoding="utf-8")
+        _write_atomically(local, payload)
         return local
 
 
 def main() -> None:
-    # Gate self-check: one line, UTF-8, 1..200 characters, not blank.
+    # Gate self-check: one line, 1..200 chars AND <=200 UTF-8 bytes
+    # (a multibyte character could pass the char count yet overflow a
+    # byte-based gate), not blank.
     assert "\n" not in LINE and "\r" not in LINE
     assert 1 <= len(LINE) <= 200
+    assert len(LINE.encode("utf-8")) <= 200
     assert LINE.strip()
     target = write_entry()
     print(f"wrote {len(LINE)} characters to {target}")
